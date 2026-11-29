@@ -1698,23 +1698,30 @@ function closedError(until) {
 async function gasConnect() {
   let j;
   try {
-    const r = await fetch(GAS_URL);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000); // 20 秒沒回應就停止等待
+    const r = await fetch(GAS_URL, { signal: ctl.signal });
+    clearTimeout(timer);
     j = await r.json();
   } catch (e) {
     throw new Error("連不到 AI 中繼站（Apps Script）。請確認網路，或通知老師。");
   }
   AI.until = j.until || "";
   if (!j.open) throw closedError(AI.until);
-  return "Colab（經 Apps Script）";
+  return ["Colab（經 Apps Script）"];
 }
 async function* gasStream(req) {
   let j;
   try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 90000); // 90 秒沒回應就停止等待
     const r = await fetch(GAS_URL, {
       method: "POST",
+      signal: ctl.signal,
       headers: { "Content-Type": "text/plain;charset=utf-8" }, // 用 text/plain 才不會被 CORS 擋
       body: JSON.stringify({ messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens })
     });
+    clearTimeout(timer);
     j = await r.json();
   } catch (e) {
     throw new Error("連不到 AI 中繼站（Apps Script），請確認網路後再試。");
@@ -1777,15 +1784,17 @@ async function colabLoad() {
   if (showProgress) { AI.status = "loading"; AI.pct = 30; AI.closed = false; AI.text = IS_GAS ? "連線到 AI 中繼站…" : "連線到 Colab 伺服器…"; rr(); }
   rr();
   await new Promise((r) => setTimeout(r, 600)); // 讓「連線中」至少顯示一下
+  let closed = false;
   try {
     AI.models = await colabConnect();
     AI.colabOk = true; AI.colabErr = "";
   } catch (e) {
+    closed = !!(e && e.closed);
     AI.colabOk = false; AI.models = [];
     AI.colabErr = String(e && e.message ? e.message : e) + "（" + new Date().toLocaleTimeString() + " 嘗試）";
   }
   AI.colabBusy = false;
-  AI.closed = !!(e && e.closed);
+  AI.closed = closed;
   if (DEMO_MODE && !AI.closed) {
     AI.sim = true; AI.src = "colab"; AI.modelId = "示範模擬 AI";
     AI.status = "ready"; AI.pct = 100; AI.text = "沒有連到 Colab，改用模擬回應（只有示範版會這樣）。原因：" + AI.colabErr;
