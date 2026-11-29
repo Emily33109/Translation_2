@@ -223,7 +223,10 @@ const DEMO_MODE = false;
 // 3b) AI 來源
 //   "colab"  ＝ 用 Colab 上架設的模型 API（需要網路，模型較大、翻譯品質較好）
 //   "webllm" ＝ 原本在瀏覽器裡跑的離線 AI（Qwen3 0.6B，不需要網路）
-const AI_BACKEND = "colab";
+//   "gas"    ＝ 經過 Google Apps Script 中繼站連到 Colab（金鑰藏在 Apps Script，開放時間也由 Apps Script 控制）
+const AI_BACKEND = "gas";
+// Apps Script 網路應用程式的網址（結尾是 /exec）。AI_BACKEND 是 "gas" 時使用。
+const GAS_URL = "https://script.google.com/macros/s/AKfycbzcn8AK3_lFq3m24EFJYaWZQnf5rcSTYlBb7Agb8p1zEUtwZtIKsA9G1lYFndU8xAsX/exec";
 // Colab notebook 最後印出的 API 網址（結尾是 /v1）
 const COLAB_API_URL = "https://ethanol-earwig-massive.ngrok-free.dev/v1";
 // Colab Secrets 裡設定的 LLAMA_API_KEY。這個值放在網頁裡，學生看得到，所以每次上完課都要換一組新的。
@@ -1554,7 +1557,8 @@ async function ensureConverter() {
 const toTW = (t) => { if (!AI.conv) return t; try { return AI.conv(t); } catch (e) { return t; } };
 
 /* ---------- Colab 模型 API（OpenAI 相容格式） ---------- */
-const IS_COLAB = AI_BACKEND === "colab";
+const IS_GAS = AI_BACKEND === "gas";
+const IS_COLAB = AI_BACKEND === "colab" || IS_GAS;
 const colabHeaders = () => ({
   "Content-Type": "application/json",
   "Authorization": "Bearer " + COLAB_API_KEY,
@@ -1562,6 +1566,7 @@ const colabHeaders = () => ({
 });
 const COLAB_ENV = { colab: true, webgpu: true, adapter: true, browserOk: true, secure: true };
 async function colabConnect() {
+  if (IS_GAS) return gasConnect();
   let r;
   try {
     r = await fetch(COLAB_API_URL.replace(/\/$/, "") + "/models", { headers: colabHeaders() });
@@ -1652,7 +1657,8 @@ function modelSelect(id, withLocal = true) {
 }
 /* 把串流回應轉成和 WebLLM 一樣格式的片段 */
 async function* colabStream(req) {
-  const body = Object.assign({}, req, { model: AI.modelId });
+  if (IS_GAS) { yield* gasStream(req); return; }
+  const body = Object.assign({}, req);
   delete body.extra_body;
   const r = await fetch(COLAB_API_URL.replace(/\/$/, "") + "/chat/completions", { method: "POST", headers: colabHeaders(), body: JSON.stringify(body) });
   if (!r.ok) {
@@ -1681,7 +1687,48 @@ async function* colabStream(req) {
     try { reader.cancel(); } catch (e) {}
   }
 }
-
+/* ---------- Apps Script 中繼站（AI_BACKEND = "gas"） ----------
+   Apps Script 不支援串流，所以整段譯文會一次出現。開放時間由 Apps Script 的 OPEN_FROM / OPEN_UNTIL 控制。 */
+const fmtUntil = (s) => { const d = new Date(s); return isNaN(d.getTime()) ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " " + p2(d.getHours()) + ":" + p2(d.getMinutes()); };
+function closedError(until) {
+  const e = new Error("AI 目前不在開放時間" + (until && fmtUntil(until) ? "（開放到 " + fmtUntil(until) + "）" : "") + "。");
+  e.closed = true;
+  return e;
+}
+async function gasConnect() {
+  let j;
+  try {
+    const r = await fetch(GAS_URL);
+    j = await r.json();
+  } catch (e) {
+    throw new Error("連不到 AI 中繼站（Apps Script）。請確認網路，或通知老師。");
+  }
+  AI.until = j.until || "";
+  if (!j.open) throw closedError(AI.until);
+  return "Colab（經 Apps Script）";
+}
+async function* gasStream(req) {
+  let j;
+  try {
+    const r = await fetch(GAS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" }, // 用 text/plain 才不會被 CORS 擋
+      body: JSON.stringify({ messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens })
+    });
+    j = await r.json();
+  } catch (e) {
+    throw new Error("連不到 AI 中繼站（Apps Script），請確認網路後再試。");
+  }
+  if (j.error === "closed") {
+    const e = closedError(AI.until);
+    AI.status = "error"; AI.closed = true; AI.text = e.message;
+    throw e;
+  }
+  if (j.error) throw new Error("AI 伺服器暫時無法使用（Colab 可能已經斷線），請通知老師。");
+  const ch = j.choices && j.choices[0];
+  const text = (ch && ch.message && ch.message.content) || "";
+  yield { choices: [{ delta: { content: text }, finish_reason: (ch && ch.finish_reason) || "stop" }], usage: j.usage || null };
+}
 async function aiInit() {
   if (AI.env) return;
   if (IS_COLAB) { AI.env = COLAB_ENV; rr(); aiLoad(); return; }
@@ -1727,7 +1774,7 @@ async function colabLoad() {
   AI.colabBusy = true;
   const pick = savedPick();
   const showProgress = !(pick === "local" || AI.src === "local");
-  if (showProgress) { AI.status = "loading"; AI.pct = 30; AI.text = "連線到 Colab 伺服器…"; }
+  if (showProgress) { AI.status = "loading"; AI.pct = 30; AI.closed = false; AI.text = IS_GAS ? "連線到 AI 中繼站…" : "連線到 Colab 伺服器…"; rr(); }
   rr();
   await new Promise((r) => setTimeout(r, 600)); // 讓「連線中」至少顯示一下
   try {
@@ -1738,7 +1785,8 @@ async function colabLoad() {
     AI.colabErr = String(e && e.message ? e.message : e) + "（" + new Date().toLocaleTimeString() + " 嘗試）";
   }
   AI.colabBusy = false;
-  if (!AI.colabOk && DEMO_MODE) {
+  AI.closed = !!(e && e.closed);
+  if (DEMO_MODE && !AI.closed) {
     AI.sim = true; AI.src = "colab"; AI.modelId = "示範模擬 AI";
     AI.status = "ready"; AI.pct = 100; AI.text = "沒有連到 Colab，改用模擬回應（只有示範版會這樣）。原因：" + AI.colabErr;
   } else if (pick === "local" || AI.src === "local") {
@@ -2463,9 +2511,9 @@ function aiPanel(t) {
   const status = AI.status === "ready"
     ? h("span", { class: "badge " + (AI.sim ? "warn" : "ok") }, AI.sim ? "示範模擬 AI" : (IS_COLAB && AI.src === "local" ? "在這台電腦執行" : "已連線"))
     : AI.status === "local-idle" ? h("span", { class: "badge" }, "尚未下載")
-    : h("span", { class: "badge" + (AI.status === "error" ? " bad" : "") }, AI.status === "loading" ? "連線中…" : AI.status === "error" ? "連線失敗" : "未連線");
+    : h("span", { class: "badge" + (AI.status === "error" ? " bad" : "") }, AI.status === "loading" ? "連線中…" : AI.status === "error" ? (AI.closed ? "未開放" : "連線失敗") : "未連線");
   const pick = modelSelect("ai-model");
-  const head = h("div", { class: "aihead" }, pick ? h("label", { class: "mono", for: "ai-model", style: "display:flex;align-items:center;gap:6px" }, "模型：", pick) : h("span", { class: "mono" }, AI.modelId ? "模型：" + AI.modelId : (IS_COLAB ? "Colab 雲端 AI" : "離線 AI")), status);
+  const head = h("div", { class: "aihead" }, h("span", { class: "mono" }, (AI.modelId ? "模型：" + AI.modelId : (IS_COLAB ? "Colab 雲端 AI" : "離線 AI")) + (IS_GAS && AI.until && fmtUntil(AI.until) ? "｜開放到 " + fmtUntil(AI.until) : "")), status);
   const wrap = (...kids) => h("div", { class: "sidebody" }, head, ...kids);
   if (!env) return wrap(h("p", { class: "sub" }, "正在檢查…"));
   if (!env.webgpu || !env.adapter) return wrap(h("div", { class: "card bad" }, h("p", null, "這台電腦的瀏覽器不支援 WebGPU，無法使用 AI。你仍然可以自己翻譯並使用術語表。")));
