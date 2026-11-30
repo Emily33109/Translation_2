@@ -223,10 +223,7 @@ const DEMO_MODE = false;
 // 3b) AI 來源
 //   "colab"  ＝ 用 Colab 上架設的模型 API（需要網路，模型較大、翻譯品質較好）
 //   "webllm" ＝ 原本在瀏覽器裡跑的離線 AI（Qwen3 0.6B，不需要網路）
-//   "gas"    ＝ 經過 Google Apps Script 中繼站連到 Colab（金鑰藏在 Apps Script，開放時間也由 Apps Script 控制）
-const AI_BACKEND = "gas";
-// Apps Script 網路應用程式的網址（結尾是 /exec）。AI_BACKEND 是 "gas" 時使用。
-const GAS_URL = "https://script.google.com/macros/s/AKfycbzcn8AK3_lFq3m24EFJYaWZQnf5rcSTYlBb7Agb8p1zEUtwZtIKsA9G1lYFndU8xAsX/exec";
+const AI_BACKEND = "colab";
 // Colab notebook 最後印出的 API 網址（結尾是 /v1）
 const COLAB_API_URL = "https://ethanol-earwig-massive.ngrok-free.dev/v1";
 // Colab Secrets 裡設定的 LLAMA_API_KEY。這個值放在網頁裡，學生看得到，所以每次上完課都要換一組新的。
@@ -1022,6 +1019,7 @@ function makeSheetsFirebase() {
       try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}
       authCbs.forEach((cb) => cb(null));
     },
+    callApi: (action, body) => api(action, body),
     serverTimestamp: () => DEMO_SERVER_TS,
     collection: (db, ...p) => ({ type: "query", path: p.join("/"), filters: [] }),
     doc(a, ...p) {
@@ -1254,6 +1252,8 @@ async function enterStudent() {
   S.unsubs.push(S.F.onSnapshot(dref("sessions", S.sid), (snap) => {
     const d = snap.exists() ? snap.data() : {};
     S.reflOpen = !!d.reflectionOpen;
+    S.apiOn = !!d.apiKeysOn;
+    if (!S.apiOn && UI().side === "api") UI().side = "ai";
     rr();
   }, (e) => console.error(e)));
   S.view = "student";
@@ -1557,8 +1557,7 @@ async function ensureConverter() {
 const toTW = (t) => { if (!AI.conv) return t; try { return AI.conv(t); } catch (e) { return t; } };
 
 /* ---------- Colab 模型 API（OpenAI 相容格式） ---------- */
-const IS_GAS = AI_BACKEND === "gas";
-const IS_COLAB = AI_BACKEND === "colab" || IS_GAS;
+const IS_COLAB = AI_BACKEND === "colab";
 const colabHeaders = () => ({
   "Content-Type": "application/json",
   "Authorization": "Bearer " + COLAB_API_KEY,
@@ -1566,7 +1565,6 @@ const colabHeaders = () => ({
 });
 const COLAB_ENV = { colab: true, webgpu: true, adapter: true, browserOk: true, secure: true };
 async function colabConnect() {
-  if (IS_GAS) return gasConnect();
   let r;
   try {
     r = await fetch(COLAB_API_URL.replace(/\/$/, "") + "/models", { headers: colabHeaders() });
@@ -1657,8 +1655,7 @@ function modelSelect(id, withLocal = true) {
 }
 /* 把串流回應轉成和 WebLLM 一樣格式的片段 */
 async function* colabStream(req) {
-  if (IS_GAS) { yield* gasStream(req); return; }
-  const body = Object.assign({}, req);
+  const body = Object.assign({}, req, { model: AI.modelId });
   delete body.extra_body;
   const r = await fetch(COLAB_API_URL.replace(/\/$/, "") + "/chat/completions", { method: "POST", headers: colabHeaders(), body: JSON.stringify(body) });
   if (!r.ok) {
@@ -1687,55 +1684,7 @@ async function* colabStream(req) {
     try { reader.cancel(); } catch (e) {}
   }
 }
-/* ---------- Apps Script 中繼站（AI_BACKEND = "gas"） ----------
-   Apps Script 不支援串流，所以整段譯文會一次出現。開放時間由 Apps Script 的 OPEN_FROM / OPEN_UNTIL 控制。 */
-const fmtUntil = (s) => { const d = new Date(s); return isNaN(d.getTime()) ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " " + p2(d.getHours()) + ":" + p2(d.getMinutes()); };
-function closedError(until) {
-  const e = new Error("AI 目前不在開放時間" + (until && fmtUntil(until) ? "（開放到 " + fmtUntil(until) + "）" : "") + "。");
-  e.closed = true;
-  return e;
-}
-async function gasConnect() {
-  let j;
-  try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 20000); // 20 秒沒回應就停止等待
-    const r = await fetch(GAS_URL, { signal: ctl.signal });
-    clearTimeout(timer);
-    j = await r.json();
-  } catch (e) {
-    throw new Error("連不到 AI 中繼站（Apps Script）。請確認網路，或通知老師。");
-  }
-  AI.until = j.until || "";
-  if (!j.open) throw closedError(AI.until);
-  return ["Colab（經 Apps Script）"];
-}
-async function* gasStream(req) {
-  let j;
-  try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 90000); // 90 秒沒回應就停止等待
-    const r = await fetch(GAS_URL, {
-      method: "POST",
-      signal: ctl.signal,
-      headers: { "Content-Type": "text/plain;charset=utf-8" }, // 用 text/plain 才不會被 CORS 擋
-      body: JSON.stringify({ messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens })
-    });
-    clearTimeout(timer);
-    j = await r.json();
-  } catch (e) {
-    throw new Error("連不到 AI 中繼站（Apps Script），請確認網路後再試。");
-  }
-  if (j.error === "closed") {
-    const e = closedError(AI.until);
-    AI.status = "error"; AI.closed = true; AI.text = e.message;
-    throw e;
-  }
-  if (j.error) throw new Error("AI 伺服器暫時無法使用（Colab 可能已經斷線），請通知老師。");
-  const ch = j.choices && j.choices[0];
-  const text = (ch && ch.message && ch.message.content) || "";
-  yield { choices: [{ delta: { content: text }, finish_reason: (ch && ch.finish_reason) || "stop" }], usage: j.usage || null };
-}
+
 async function aiInit() {
   if (AI.env) return;
   if (IS_COLAB) { AI.env = COLAB_ENV; rr(); aiLoad(); return; }
@@ -1781,21 +1730,18 @@ async function colabLoad() {
   AI.colabBusy = true;
   const pick = savedPick();
   const showProgress = !(pick === "local" || AI.src === "local");
-  if (showProgress) { AI.status = "loading"; AI.pct = 30; AI.closed = false; AI.text = IS_GAS ? "連線到 AI 中繼站…" : "連線到 Colab 伺服器…"; rr(); }
+  if (showProgress) { AI.status = "loading"; AI.pct = 30; AI.text = "連線到 Colab 伺服器…"; }
   rr();
   await new Promise((r) => setTimeout(r, 600)); // 讓「連線中」至少顯示一下
-  let closed = false;
   try {
     AI.models = await colabConnect();
     AI.colabOk = true; AI.colabErr = "";
   } catch (e) {
-    closed = !!(e && e.closed);
     AI.colabOk = false; AI.models = [];
     AI.colabErr = String(e && e.message ? e.message : e) + "（" + new Date().toLocaleTimeString() + " 嘗試）";
   }
   AI.colabBusy = false;
-  AI.closed = closed;
-  if (DEMO_MODE && !AI.closed) {
+  if (!AI.colabOk && DEMO_MODE) {
     AI.sim = true; AI.src = "colab"; AI.modelId = "示範模擬 AI";
     AI.status = "ready"; AI.pct = 100; AI.text = "沒有連到 Colab，改用模擬回應（只有示範版會這樣）。原因：" + AI.colabErr;
   } else if (pick === "local" || AI.src === "local") {
@@ -2505,12 +2451,51 @@ function sidePanel(t) {
   const tab = u.side || "ai";
   let body;
   if (tab === "ai") body = aiPanel(t);
+  else if (tab === "api" && S.apiOn) body = apiKeyPanel();
   else { body = glossaryPanel(t); body.className = "sidebody gloss"; }
   return h("aside", { class: "ws-side card", style: "top:" + top + "px;--side-h:calc(100vh - " + (top + 16) + "px)" },
     h("div", { class: "sidetabs" },
       h("button", { class: "stab" + (tab === "ai" ? " on" : ""), onclick: () => { u.side = "ai"; rr(); } }, "半導體小助手"),
-      h("button", { class: "stab" + (tab === "gloss" ? " on" : ""), onclick: () => { u.side = "gloss"; rr(); } }, "本組術語表（" + S.glossary.length + "）")),
+      h("button", { class: "stab" + (tab === "gloss" ? " on" : ""), onclick: () => { u.side = "gloss"; rr(); } }, "本組術語表（" + S.glossary.length + "）"),
+      S.apiOn ? h("button", { class: "stab" + (tab === "api" ? " on" : ""), onclick: () => { u.side = "api"; rr(); } }, "API 金鑰") : null),
     body);
+}
+
+/* 個人 API 金鑰：讓同學在 Chatbox 等軟體使用 Colab 的模型；用這組金鑰的問答會記錄到試算表 */
+function copyBtn(text) {
+  return h("button", { class: "plain sm", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast("已複製", "ok"), () => toast("無法複製，請手動選取", "bad")); } }, "複製");
+}
+async function fetchApiKey() {
+  const k = S.apiKey = { loading: true };
+  rr();
+  try {
+    if (DEMO_MODE || !S.F.callApi) { await new Promise((r) => setTimeout(r, 300)); k.key = "stu-" + (S.me ? S.me.anonId : "A-000") + "-demo1234demo5678"; }
+    else k.key = (await S.F.callApi("apikey")).key;
+  } catch (e) { k.err = friendly(e); }
+  k.loading = false; rr();
+}
+function apiKeyPanel() {
+  if (!S.apiKey) setTimeout(fetchApiKey, 0);
+  const k = S.apiKey || { loading: true };
+  const models = AI.models && AI.models.length ? AI.models : ["Gemma 4 26B-A4B", "LLM-jp-3 13B", "EuroLLM 22B"];
+  const row = (label, value) => h("div", { class: "fld" }, h("label", null, label),
+    h("div", { style: "display:flex;gap:8px;align-items:center" }, h("code", { class: "mono", style: "flex:1;word-break:break-all;background:var(--soft,#f3f4f1);padding:6px 8px;border-radius:8px" }, value), copyBtn(value)));
+  return h("div", { class: "sidebody" },
+    h("div", { class: "card warn", style: "margin-bottom:12px" }, h("p", null, h("b", null, "請注意："), "用這組金鑰問的每一個問題和 AI 的回答，都會記錄下來，作為課程研究資料。金鑰只屬於你，不要給別人用，別人用了也會記在你名下。")),
+    h("p", { class: "sub" }, "在 Chatbox、Cherry Studio 等支援「OpenAI 相容 API」的軟體裡填入下面的資料，就能用課程的 AI 模型。只有老師開放 Colab 的時段才能使用。"),
+    k.loading ? h("p", { class: "sub" }, "取得金鑰中…")
+      : k.err ? h("div", { class: "card bad" }, h("p", null, k.err), h("div", { class: "btns" }, h("button", { class: "plain sm", onclick: fetchApiKey }, "再試一次")))
+      : h("div", null,
+          row("API 網址（API Host / Base URL）", COLAB_API_URL),
+          row("API 金鑰（API Key）", k.key),
+          h("div", { class: "fld" }, h("label", null, "模型名稱（要一字不差，包含空格）"), models.map((m) => h("div", { style: "display:flex;gap:8px;align-items:center;margin-top:4px" }, h("code", { class: "mono", style: "flex:1" }, m), copyBtn(m))))),
+    h("h3", null, "Chatbox 設定方式"),
+    h("ol", { class: "sub" },
+      h("li", null, "打開 Chatbox → 設定 → 模型提供方 → 新增自訂提供方。"),
+      h("li", null, "API 模式選「OpenAI API 相容」。"),
+      h("li", null, "填入上面的 API 網址和 API 金鑰。"),
+      h("li", null, "模型名稱填上面其中一個，按儲存，就可以開始對話。")),
+    h("p", { class: "hint" }, "連不上的話，先確認現在是不是 AI 開放時段（網站的小助手能不能連上 Colab）。有些軟體的 API 網址要去掉最後的「/v1」，可以兩種都試試看。"));
 }
 
 /* AI 對話框：同學問一句，AI 回一句 */
@@ -2520,9 +2505,9 @@ function aiPanel(t) {
   const status = AI.status === "ready"
     ? h("span", { class: "badge " + (AI.sim ? "warn" : "ok") }, AI.sim ? "示範模擬 AI" : (IS_COLAB && AI.src === "local" ? "在這台電腦執行" : "已連線"))
     : AI.status === "local-idle" ? h("span", { class: "badge" }, "尚未下載")
-    : h("span", { class: "badge" + (AI.status === "error" ? " bad" : "") }, AI.status === "loading" ? "連線中…" : AI.status === "error" ? (AI.closed ? "未開放" : "連線失敗") : "未連線");
+    : h("span", { class: "badge" + (AI.status === "error" ? " bad" : "") }, AI.status === "loading" ? "連線中…" : AI.status === "error" ? "連線失敗" : "未連線");
   const pick = modelSelect("ai-model");
-  const head = h("div", { class: "aihead" }, h("span", { class: "mono" }, (AI.modelId ? "模型：" + AI.modelId : (IS_COLAB ? "Colab 雲端 AI" : "離線 AI")) + (IS_GAS && AI.until && fmtUntil(AI.until) ? "｜開放到 " + fmtUntil(AI.until) : "")), status);
+  const head = h("div", { class: "aihead" }, pick ? h("label", { class: "mono", for: "ai-model", style: "display:flex;align-items:center;gap:6px" }, "模型：", pick) : h("span", { class: "mono" }, AI.modelId ? "模型：" + AI.modelId : (IS_COLAB ? "Colab 雲端 AI" : "離線 AI")), status);
   const wrap = (...kids) => h("div", { class: "sidebody" }, head, ...kids);
   if (!env) return wrap(h("p", { class: "sub" }, "正在檢查…"));
   if (!env.webgpu || !env.adapter) return wrap(h("div", { class: "card bad" }, h("p", null, "這台電腦的瀏覽器不支援 WebGPU，無法使用 AI。你仍然可以自己翻譯並使用術語表。")));
@@ -3056,13 +3041,14 @@ async function loadResearch() {
     const ai = (await rows("aiLogs")).sort(byTime);
     const refl = await rows("reflections");
     const gloss = (await rows("groupGlossary")).sort(byTime);
+    const api = (await rows("apiLogs")).sort(byTime);
     const versions = [];
     for (const t of tasks) {
       const snap = await F.getDocs(F.collection(S.db, "tasks", t.id, "versions"));
       snap.docs.forEach((d) => versions.push({ id: d.id, ...d.data() }));
     }
     versions.sort(byTime);
-    T.data = { tasks, events, ai, refl, gloss, versions, at: Date.now() };
+    T.data = { tasks, events, ai, refl, gloss, versions, api, at: Date.now() };
   } finally { T.loadingData = false; rr(); }
 }
 
@@ -3236,6 +3222,20 @@ const EXPORT_SETS = [
       ["edits", "修改次數", (g) => g.editCount || 0, ""]
     ];
   } },
+  { key: "api", sheet: "API紀錄", title: "API 紀錄：同學用個人金鑰在網站外（Chatbox 等）問 AI，每一次一列", rows: (d) => d.api || [], cols: () => [
+    ["time", "時間", (l) => twTime(l.clientTime || recMs(l)), ""],
+    ["group", "組別", (l) => l.groupId || "", "依匿名編號對照目前場次的名單"],
+    ["actor", "誰", (l) => l.anonId, "金鑰的主人（匿名編號）"],
+    ["model", "模型", (l) => l.model || "", ""],
+    ["summary", "動作說明", (l) => l.anonId + " 在網站外用 " + (l.model || "AI") + " 提問", ""],
+    ["prompt", "提問內容", (l) => l.prompt || "", "這次請求裡最後一則使用者訊息"],
+    ["response", "AI 回應", (l) => l.response || "", ""],
+    ["seconds", "回應秒數", (l) => (l.seconds === undefined ? "" : l.seconds), ""],
+    ["tokens", "產生字詞數", (l) => l.completionTokens || "", ""],
+    ["client", "使用的軟體", (l) => l.client || "", "軟體送來的 User-Agent，可以看出用 Chatbox、Python 或其他工具"],
+    ["status", "狀態", (l) => (String(l.status) === "200" ? "成功" : "失敗（" + l.status + "）"), ""],
+    ["history", "完整對話內容", (l) => l.messages || "", "這次請求送出的所有訊息（JSON），包含之前的對話"]
+  ] },
   { key: "tasks", sheet: "段落摘要", title: "段落摘要：每一段任務一列（預定流程 vs 實際流程）", rows: (d) => d.tasks, cols: () => [
     ["group", "組別", (t) => t.groupId, ""],
     ["lang", "目標語言", (t) => LANG_ZH(t.lang), ""],
@@ -3323,7 +3323,7 @@ function exportRaw() {
   const out = {
     note: "完整原始資料（所有欄位，時間為 UTC）。只含匿名編號。",
     session: sessionName(T.viewSid), sessionId: T.viewSid, exportedAt: new Date().toISOString(),
-    tasks: all(d.tasks), events: all(d.events), versions: all(d.versions), aiLogs: all(d.ai), reflections: all(d.refl), groupGlossary: all(d.gloss)
+    tasks: all(d.tasks), events: all(d.events), versions: all(d.versions), aiLogs: all(d.ai), apiLogs: all(d.api || []), reflections: all(d.refl), groupGlossary: all(d.gloss)
   };
   download("完整原始資料-" + fileStamp() + ".json", JSON.stringify(out, null, 2), "application/json");
 }
@@ -3365,6 +3365,8 @@ function tRoster() {
           S.settings && S.settings.activeSessionId === s.id ? h("span", { class: "badge ok" }, "學生進入中") : h("button", { class: "ghost sm", disabled: S.busy, onclick: () => { if (confirm("把「" + (s.name || s.id) + "」設為學生進入的場次嗎？")) act(async () => { await setActive(s.id); }, "已設定"); } }, "設為學生進入的場次"),
           s.reflectionOpen ? h("span", { class: "badge warn" }, "反思開放中") : null,
           h("button", { class: s.reflectionOpen ? "plain sm" : "ghost sm", disabled: S.busy, onclick: () => act(async () => { await S.F.setDoc(dref("sessions", s.id), { reflectionOpen: !s.reflectionOpen }, { merge: true }); await loadTeacher(); }, s.reflectionOpen ? "已關閉課後反思" : "已開放課後反思，學生畫面會自動出現") }, s.reflectionOpen ? "關閉課後反思" : "開放課後反思"),
+          s.apiKeysOn ? h("span", { class: "badge warn" }, "API 金鑰開放中") : null,
+          h("button", { class: s.apiKeysOn ? "plain sm" : "ghost sm", disabled: S.busy, title: "開放後，學生可以在網站上看到自己的 API 金鑰，在 Chatbox 等軟體使用 Colab 的模型；使用內容會記錄到試算表的「API紀錄」", onclick: () => act(async () => { await S.F.setDoc(dref("sessions", s.id), { apiKeysOn: !s.apiKeysOn }, { merge: true }); await loadTeacher(); }, s.apiKeysOn ? "已關閉學生 API 金鑰（已發出的金鑰仍可使用，要停用請更換 STUDENT_KEY_SECRET）" : "已開放學生 API 金鑰") }, s.apiKeysOn ? "關閉學生 API 金鑰" : "開放學生 API 金鑰"),
           s.id !== T.viewSid ? h("button", { class: "plain sm", onclick: () => act(async () => { T.viewSid = s.id; T.data = null; await loadTeacher(); }) }, "管理這個場次") : null))),
       h("div", { class: "grid" },
         h("div", { class: "fld" }, h("label", { for: "ns" }, "新增場次"), h("input", { type: "text", id: "ns", value: T.nf.name, placeholder: "例如：期中實作", oninput: (e) => { T.nf.name = e.target.value; } })),
