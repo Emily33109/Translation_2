@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隱私權政策｜翻譯實作儀表板</title>
+<style>
+  :root { --bg: #F3F4F1; --ink: #1B2320; --sub: #4A5651; --accent: #0E6B62; --card: #FFFFFF; --line: #D9DDD8; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #141917; --ink: #E8ECEA; --sub: #A9B4AF; --accent: #5FC1B5; --card: #1C2321; --line: #2E3734; } }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; line-height: 1.75; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; color: var(--accent); }
+  p, li { color: var(--sub); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 22px 18px; margin-top: 20px; }
+  .meta { font-size: 14px; color: var(--sub); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>隱私權政策</h1>
+  <p class="meta">翻譯實作儀表板（翻譯課程教學用網站）　最後更新：2026 年 11 月 30 日</p>
+
+  <div class="card">
+    <h2>1. 這個網站是什麼</h2>
+    <p>本網站是翻譯課程的教學與研究工具，供修課學生與授課教師進行翻譯專案實作、使用 AI 輔助工具及繳交課後反思。本網站不提供商業服務，也不對外販售任何資料。</p>
+
+    <h2>2. 我們收集哪些資料</h2>
+    <ul>
+      <li><b>Google 帳號基本資料</b>：使用 Google 帳號登入時，取得您的 Email 與名稱，用來確認身分與對應課程名單。我們不會取得您的 Google 密碼。</li>
+      <li><b>課程名單</b>：教師提供的姓名、組別、語言與角色，以及系統配發的匿名編號。</li>
+      <li><b>學習與實作紀錄</b>：譯文的各個版本、草稿、交接與退回等操作紀錄、術語表的新增與修改、課後反思內容。</li>
+      <li><b>AI 使用紀錄</b>：在網站內向 AI 提出的問題與 AI 的回應、使用的模型；若教師開放個人 API 金鑰，使用該金鑰的問答內容也會被記錄。</li>
+    </ul>
+
+    <h2>3. 資料的用途</h2>
+    <ul>
+      <li>讓網站正常運作，例如登入、分組、任務交接。</li>
+      <li>教師進行課程教學、評量與回饋。</li>
+      <li>翻譯教學與 AI 輔助學習相關的研究分析。研究資料以匿名編號呈現，不含姓名與 Email。</li>
+    </ul>
+
+    <h2>4. 資料存放在哪裡、誰看得到</h2>
+    <ul>
+      <li>資料存放於授課教師管理的 Google 試算表，透過 Google Apps Script 存取。</li>
+      <li>網站上的 AI 模型執行於 Google Colab，連線經由 ngrok 轉送；選擇「在我的電腦上跑」時，AI 在您自己的瀏覽器中執行。</li>
+      <li>網站頁面由 GitHub Pages 提供。</li>
+      <li>只有授課教師與研究團隊可以查看完整資料；學生只能看到自己組別的任務與術語。</li>
+    </ul>
+
+    <h2>5. 資料分享</h2>
+    <p>我們不會出售或出租您的資料，也不會將可辨識個人身分的資料提供給課程與研究以外的第三方。研究成果發表時，只會使用去識別化或統計後的資料。</p>
+
+    <h2>6. 資料保存與刪除</h2>
+    <p>資料保存至課程與相關研究結束為止，之後由授課教師依學校規定處理。如果您想查詢、更正或刪除自己的資料，請聯絡授課教師。</p>
+
+    <h2>7. Google 使用者資料</h2>
+    <p>本網站對 Google 使用者資料的使用，遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API 服務使用者資料政策</a>（包含「有限使用」規定）。我們只取得登入所需的 Email 與名稱，僅用於本課程網站。</p>
+
+    <h2>8. 聯絡我們</h2>
+    <p>對本政策或您的資料有任何疑問，請聯絡本課程的授課教師或助教。</p>
+  </div>
+</main>
+</body>
+</html>
