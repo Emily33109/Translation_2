@@ -229,6 +229,11 @@ const COLAB_API_URL = "https://ethanol-earwig-massive.ngrok-free.dev/v1";
 // Colab Secrets 裡設定的 LLAMA_API_KEY。這個值放在網頁裡，學生看得到，所以每次上完課都要換一組新的。
 const COLAB_API_KEY = "trans-1102-xk92";
 
+// 3c) 學校的 AI（高科大 iAI）。每位學生用自己的 API 金鑰，金鑰只存在學生自己的瀏覽器，不會上傳。
+//     SCHOOL_MODELS 是要出現在選單裡的模型（名稱要和學校 API 一字不差）。不想開放學校 AI 就改成 []。
+const SCHOOL_API_URL = "https://www.iai.nkust.edu.tw/aihub/v1";
+const SCHOOL_MODELS = ["Furen-max", "Furen-large"];
+
 // 4) 瀏覽器分頁上的小圖示（任何一個 Emoji 都可以，例如 "📝" "🌏" "🔬"）
 const SITE_ICON = "📝";
 (() => {
@@ -1582,6 +1587,62 @@ const MODEL_PICK_KEY = "trans-colab-model";
 const savedPick = () => { try { return localStorage.getItem(MODEL_PICK_KEY) || ""; } catch (e) { return ""; } };
 const savePick = (v) => { try { localStorage.setItem(MODEL_PICK_KEY, v); } catch (e) {} };
 const usingLocal = () => !IS_COLAB || AI.src === "local";
+
+/* ---------- 學校 AI（OpenAI 相容格式，每位學生用自己的金鑰） ---------- */
+const SCHOOL_KEY_STORE = "trans-school-key";
+const HAS_SCHOOL = IS_COLAB && SCHOOL_MODELS.length > 0;
+function schoolKey() {
+  try { return sessionStorage.getItem(SCHOOL_KEY_STORE) || localStorage.getItem(SCHOOL_KEY_STORE) || AI.schoolKeyMem || ""; }
+  catch (e) { return AI.schoolKeyMem || ""; }
+}
+// remember：true＝記在這台瀏覽器；false＝關閉分頁就忘記（公用電腦）
+function setSchoolKey(k, remember) {
+  clearSchoolKey();
+  AI.schoolKeyMem = k;
+  try { (remember ? localStorage : sessionStorage).setItem(SCHOOL_KEY_STORE, k); } catch (e) {}
+}
+function clearSchoolKey() {
+  AI.schoolKeyMem = "";
+  try { localStorage.removeItem(SCHOOL_KEY_STORE); sessionStorage.removeItem(SCHOOL_KEY_STORE); } catch (e) {}
+}
+const schoolHeaders = (k) => ({ "Content-Type": "application/json", "Authorization": "Bearer " + (k || schoolKey()) });
+function schoolError(status, text) {
+  if (status === 401 || status === 403) return "學校 API 金鑰不正確或已失效，請重新貼上金鑰。";
+  if (status === 402 || status === 429 || /quota|額度|limit|insufficient/i.test(text || "")) return "學校 AI 的額度用完了，或短時間內用太多次。請稍後再試，或先改用其他模型。";
+  if (status >= 500) return "學校 AI 暫時沒有回應（" + status + "），請稍後再試，或先改用其他模型。";
+  return "學校 AI 回應錯誤（" + status + "）：" + String(text || "").slice(0, 200);
+}
+// 貼上金鑰後先試一次，確認可以用
+async function schoolCheckKey(k) {
+  let r;
+  try { r = await fetch(SCHOOL_API_URL.replace(/\/$/, "") + "/models", { headers: { Authorization: "Bearer " + k } }); }
+  catch (e) { throw new Error("連不到學校 AI，請確認網路，或稍後再試。"); }
+  if (!r.ok) throw new Error(schoolError(r.status, await r.text().catch(() => "")));
+}
+function selectSchool(name) {
+  AI.src = "school"; AI.sim = false;
+  AI.modelId = SCHOOL_MODELS.includes(name) ? name : SCHOOL_MODELS[0];
+  savePick("school:" + AI.modelId);
+  if (schoolKey()) { AI.status = "ready"; AI.pct = 100; AI.text = "學校 AI：" + AI.modelId; }
+  else { AI.status = "need-key"; AI.text = ""; }
+  rr();
+}
+async function saveSchoolKey() {
+  const el = document.getElementById("school-key");
+  const k = ((el && el.value) || AI.keyDraft || "").trim();
+  if (!k) { toast("請先貼上金鑰", "bad"); return; }
+  const remember = !AI.keyPublic;
+  AI.keyChecking = true; AI.keyErr = ""; rr();
+  try {
+    await schoolCheckKey(k);
+    setSchoolKey(k, remember);
+    AI.keyChecking = false; AI.keyDraft = "";
+    selectSchool(AI.modelId);
+    toast("金鑰可以使用" + (remember ? "，已記在這台電腦" : "，關閉分頁後就會忘記"), "ok");
+  } catch (e) {
+    AI.keyChecking = false; AI.keyErr = String(e && e.message || e); rr();
+  }
+}
 function useColab(name) {
   AI.src = "colab"; AI.modelId = name;
   AI.status = "ready"; AI.pct = 100; AI.text = "已連線：" + name;
@@ -1636,6 +1697,7 @@ async function localLoad() {
 }
 function pickModel(v) {
   if (v === "local") { selectLocal(false); return; }
+  if (v.startsWith("school:")) { selectSchool(v.slice(7)); return; }
   if (v === "recheck") { colabLoad(); return; }
   if (AI.models.includes(v)) { useColab(v); rr(); }
 }
@@ -1647,19 +1709,30 @@ function modelSelect(id, withLocal = true) {
     return h("select", { id, value: AI.modelId, disabled: AI.busy, title: "選擇要使用的 AI 模型", style: "width:auto;font-size:13px;padding:2px 8px", onchange: (e) => pickModel(e.target.value) },
       AI.models.map((m) => h("option", { value: m }, m)));
   }
-  const opts = AI.colabOk ? AI.models.map((m) => h("option", { value: m }, m))
-    : [h("option", { value: "", disabled: true }, AI.colabBusy ? "Colab 模型（檢查中…）" : "Colab 模型（目前未開放）"), h("option", { value: "recheck" }, "重新檢查 Colab 是否開放")];
-  opts.push(h("option", { value: "local" }, LOCAL_NAME));
-  const value = AI.src === "local" ? "local" : (AI.colabOk ? AI.modelId : "");
+  const opts = [];
+  if (HAS_SCHOOL) opts.push(h("optgroup", { label: "學校 AI（隨時可用）" }, SCHOOL_MODELS.map((m) => h("option", { value: "school:" + m }, m))));
+  opts.push(h("optgroup", { label: "Colab（開放時段）" }, AI.colabOk ? AI.models.map((m) => h("option", { value: m }, m))
+    : [h("option", { value: "", disabled: true }, AI.colabBusy ? "檢查中…" : "目前未開放"), h("option", { value: "recheck" }, "重新檢查 Colab 是否開放")]));
+  opts.push(h("optgroup", { label: "其他" }, h("option", { value: "local" }, LOCAL_NAME)));
+  const value = AI.src === "local" ? "local" : AI.src === "school" ? "school:" + AI.modelId : (AI.colabOk ? AI.modelId : "");
   return h("select", { id, value, disabled: AI.busy || AI.status === "loading", title: "選擇要使用的 AI 模型", style: "width:auto;max-width:100%;font-size:13px;padding:2px 8px", onchange: (e) => pickModel(e.target.value) }, opts);
 }
 /* 把串流回應轉成和 WebLLM 一樣格式的片段 */
 async function* colabStream(req) {
+  const school = AI.src === "school";
   const body = Object.assign({}, req, { model: AI.modelId });
   delete body.extra_body;
-  const r = await fetch(COLAB_API_URL.replace(/\/$/, "") + "/chat/completions", { method: "POST", headers: colabHeaders(), body: JSON.stringify(body) });
+  if (school) delete body.stream_options;
+  const url = (school ? SCHOOL_API_URL : COLAB_API_URL).replace(/\/$/, "") + "/chat/completions";
+  let r;
+  try { r = await fetch(url, { method: "POST", headers: school ? schoolHeaders() : colabHeaders(), body: JSON.stringify(body) }); }
+  catch (e) { throw new Error(school ? "連不到學校 AI，請確認網路，或稍後再試。" : "連不到 Colab 伺服器，可能已經過了開放時段。"); }
   if (!r.ok) {
     const t = await r.text().catch(() => "");
+    if (school) {
+      if (r.status === 401 || r.status === 403) { AI.status = "need-key"; AI.keyErr = schoolError(r.status, t); }
+      throw new Error(schoolError(r.status, t));
+    }
     throw new Error("Colab 伺服器回應錯誤（" + r.status + "）" + (r.status === 503 ? "：伺服器忙碌中，請稍後再試。" : "：" + t.slice(0, 200)));
   }
   const reader = r.body.getReader();
@@ -1729,7 +1802,10 @@ async function colabLoad() {
   if (AI.colabBusy) return;
   AI.colabBusy = true;
   const pick = savedPick();
-  const showProgress = !(pick === "local" || AI.src === "local");
+  // AI 準備頁只測 Colab，不用學校 AI
+  const wantSchool = HAS_SCHOOL && S.view !== "prep" && (pick.startsWith("school:") || !pick || AI.src === "school");
+  if (wantSchool && AI.src !== "school" && !DEMO_MODE) selectSchool(pick.startsWith("school:") ? pick.slice(7) : SCHOOL_MODELS[0]);
+  const showProgress = !(pick === "local" || AI.src === "local" || wantSchool);
   if (showProgress) { AI.status = "loading"; AI.pct = 30; AI.text = "連線到 Colab 伺服器…"; }
   rr();
   await new Promise((r) => setTimeout(r, 600)); // 讓「連線中」至少顯示一下
@@ -1744,11 +1820,17 @@ async function colabLoad() {
   if (!AI.colabOk && DEMO_MODE) {
     AI.sim = true; AI.src = "colab"; AI.modelId = "示範模擬 AI";
     AI.status = "ready"; AI.pct = 100; AI.text = "沒有連到 Colab，改用模擬回應（只有示範版會這樣）。原因：" + AI.colabErr;
-  } else if (pick === "local" || AI.src === "local") {
+  } else if (S.view !== "prep" && (pick === "local" || AI.src === "local")) {
     if (AI.status !== "loading" && !(AI.status === "ready" && AI.src === "local")) selectLocal(false);
+  } else if (AI.src === "school" && S.view !== "prep") {
+    // 已經在用學校 AI：只更新 Colab 是否開放（選單會跟著變），不切換
   } else if (AI.colabOk) {
     AI.sim = false;
     useColab(AI.models.includes(pick) ? pick : AI.models[0]);
+  } else if (HAS_SCHOOL && S.view !== "prep") {
+    // 選的是 Colab，但 Colab 沒開：先改用學校 AI，不讓學生卡住
+    selectSchool(SCHOOL_MODELS[0]);
+    AI.notice = "Colab 目前未開放，先幫你改用學校 AI（" + AI.modelId + "）。";
   } else {
     AI.src = "colab"; AI.status = "error"; AI.pct = 0; AI.text = AI.colabErr;
   }
@@ -1800,7 +1882,8 @@ async function aiGenerate(userPrompt, mode, lang, hits) {
   // 簡轉繁只用在中文回答（自由提問）。翻譯結果是外文，不能轉換，日文的漢字更不能被轉成中文寫法。
   const conv = (t) => (mode === "free" && !hasKana(t)) ? toTW(t) : t;
   messages.push({ role: "user", content: userPrompt });
-  const req = { messages, temperature: 0.2, max_tokens: 768, stream: true, stream_options: { include_usage: true } };
+  // 翻譯整份原文時譯文可能很長（手冊一段約 900 字），雲端模型給比較大的長度上限；瀏覽器裡的小模型維持 768
+  const req = { messages, temperature: 0.2, max_tokens: (mode === "translate" && !local) ? 3072 : 768, stream: true, stream_options: { include_usage: true } };
   if (local || AI.modelId.startsWith("Qwen3")) req.extra_body = { enable_thinking: false };
   const t0 = performance.now();
   let raw = "", usage = null, finish = "", n = 0;
@@ -2503,13 +2586,36 @@ function aiPanel(t) {
   const env = AI.env;
   const mode = editMode(t);
   const status = AI.status === "ready"
-    ? h("span", { class: "badge " + (AI.sim ? "warn" : "ok") }, AI.sim ? "示範模擬 AI" : (IS_COLAB && AI.src === "local" ? "在這台電腦執行" : "已連線"))
+    ? h("span", { class: "badge " + (AI.sim ? "warn" : "ok") }, AI.sim ? "示範模擬 AI" : (IS_COLAB && AI.src === "local" ? "在這台電腦執行" : AI.src === "school" ? "學校 AI" : "已連線"))
+    : AI.status === "need-key" ? h("span", { class: "badge warn" }, "需要金鑰")
     : AI.status === "local-idle" ? h("span", { class: "badge" }, "尚未下載")
     : h("span", { class: "badge" + (AI.status === "error" ? " bad" : "") }, AI.status === "loading" ? "連線中…" : AI.status === "error" ? "連線失敗" : "未連線");
   const pick = modelSelect("ai-model");
   const head = h("div", { class: "aihead" }, pick ? h("label", { class: "mono", for: "ai-model", style: "display:flex;align-items:center;gap:6px" }, "模型：", pick) : h("span", { class: "mono" }, AI.modelId ? "模型：" + AI.modelId : (IS_COLAB ? "Colab 雲端 AI" : "離線 AI")), status);
-  const wrap = (...kids) => h("div", { class: "sidebody" }, head, ...kids);
+  const keyLink = AI.src === "school" && AI.status === "ready" && !AI.busy
+    ? h("button", { class: "plain sm", style: "align-self:flex-start", onclick: () => { AI.status = "need-key"; AI.keyErr = ""; rr(); } }, "更換或清除學校金鑰") : null;
+  const notice = AI.notice ? h("p", { class: "hint" }, AI.notice, " ", h("button", { class: "plain sm", onclick: () => { AI.notice = ""; rr(); } }, "知道了")) : null;
+  const wrap = (...kids) => h("div", { class: "sidebody" }, head, notice, keyLink, ...kids);
   if (!env) return wrap(h("p", { class: "sub" }, "正在檢查…"));
+  if (AI.status === "need-key") {
+    const has = !!schoolKey();
+    return wrap(h("div", { class: "card" },
+      h("h3", null, "貼上你的學校 AI 金鑰"),
+      h("p", { class: "sub" }, "學校 AI（" + AI.modelId + "）每個人用自己的 API 金鑰和額度。金鑰只會存在你自己的瀏覽器，不會上傳到網站，老師和同學都看不到。"),
+      h("ol", { class: "sub" },
+        h("li", null, "到學校 iAI 平台（www.iai.nkust.edu.tw）登入。"),
+        h("li", null, "在 API 金鑰的頁面建立一組金鑰，按複製。"),
+        h("li", null, "貼到下面，按「儲存並開始使用」。")),
+      h("input", { id: "school-key", type: "password", autocomplete: "off", placeholder: "貼上 API 金鑰", style: "width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--card);color:var(--ink)", disabled: AI.keyChecking, value: AI.keyDraft || "", oninput: (e) => { AI.keyDraft = e.target.value; } }),
+      h("label", { class: "sub", style: "display:flex;gap:6px;align-items:center;margin-top:8px" },
+        h("input", { id: "school-public", type: "checkbox", style: "width:auto", checked: !!AI.keyPublic, onchange: (e) => { AI.keyPublic = e.target.checked; } }), "這是公用電腦：關閉分頁後就忘記金鑰"),
+      AI.keyErr ? h("p", { class: "card bad" }, AI.keyErr) : null,
+      h("div", { class: "btns" },
+        h("button", { disabled: AI.keyChecking, onclick: saveSchoolKey }, AI.keyChecking ? "確認中…" : "儲存並開始使用"),
+        has ? h("button", { class: "plain", onclick: () => { clearSchoolKey(); AI.keyErr = ""; toast("已清除這台電腦上的學校金鑰", "ok"); rr(); } }, "清除已存的金鑰") : null,
+        has ? h("button", { class: "ghost", onclick: () => selectSchool(AI.modelId) }, "取消") : null,
+        AI.colabOk ? h("button", { class: "ghost", onclick: () => pickModel(AI.models[0]) }, "改用 Colab 模型") : null)));
+  }
   if (!env.webgpu || !env.adapter) return wrap(h("div", { class: "card bad" }, h("p", null, "這台電腦的瀏覽器不支援 WebGPU，無法使用 AI。你仍然可以自己翻譯並使用術語表。")));
   if (IS_COLAB && AI.status === "local-idle") {
     const le = AI.localEnv;
