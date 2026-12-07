@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>翻譯品質比較</title>
+<style>
+  :root { --bg:#F3F4F1; --card:#fff; --ink:#1B2320; --mute:#5B6661; --line:#D9DDD8; --accent:#0E6B62; --soft:#E2F0EE; --bad:#F6DADA; --warn:#FBEFD5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141917; --card:#1C2321; --ink:#E8ECEA; --mute:#A9B4AF; --line:#2E3734; --accent:#5FC1B5; --soft:#1E3A36; --bad:#4A2424; --warn:#3D3320; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+  main { max-width:1200px; margin:0 auto; padding:28px 16px 72px; }
+  h1 { margin:0 0 4px; font-size:24px; } h2 { margin:0 0 8px; font-size:18px; } h3 { margin:0; font-size:16px; }
+  .sub { color:var(--mute); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-top:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+  label.ck { display:inline-flex; gap:6px; align-items:center; margin-right:14px; white-space:nowrap; }
+  input[type=password], input[type=text], textarea, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; background:var(--card); color:var(--ink); }
+  textarea { min-height:150px; }
+  button { padding:9px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
+  .res { border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--card); display:flex; flex-direction:column; gap:8px; }
+  .res .out { white-space:pre-wrap; word-break:break-word; background:var(--soft); border-radius:8px; padding:10px 12px; min-height:60px; }
+  .res .out.err { background:var(--bad); }
+  .res .out.wait { color:var(--mute); }
+  .meta { font-size:13px; color:var(--mute); }
+  .scores { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+  .scores label { font-size:12px; color:var(--mute); display:flex; flex-direction:column; }
+  .scores select { padding:4px 6px; }
+  .total { font-weight:700; }
+  .langhead { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; margin-top:24px; }
+  .tag { display:inline-block; padding:1px 10px; border-radius:999px; background:var(--warn); font-size:13px; }
+  .summary table { border-collapse:collapse; width:100%; font-size:14px; }
+  .summary th, .summary td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; }
+</style>
+</head>
+<body>
+<main>
+  <h1>翻譯品質比較</h1>
+  <p class="sub">同一段中文原文送給不同模型，譯文並排比較、評分。提示詞和網站「翻譯整份原文」用的完全相同。金鑰只用在這一頁，不會存下來。</p>
+
+  <div class="card grid">
+    <div>
+      <h3>1. 學校 API 金鑰</h3>
+      <input id="key" type="password" autocomplete="off" placeholder="貼上你的金鑰">
+    </div>
+    <div>
+      <h3>2. 要比較的模型</h3>
+      <div id="models"></div>
+      <input id="extra" type="text" placeholder="其他模型名稱（選填，用逗號分隔）" style="margin-top:6px">
+    </div>
+    <div>
+      <h3>3. 目標語言</h3>
+      <label class="ck"><input type="checkbox" value="en" checked>英文</label>
+      <label class="ck"><input type="checkbox" value="ja" checked>日文</label>
+      <label class="ck"><input type="checkbox" value="de" checked>德文</label>
+      <div style="margin-top:8px"><label class="ck"><input type="checkbox" id="blind">盲測：隱藏模型名稱，評完再揭曉</label></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>4. 中文原文</h3>
+    <p class="sub">可以換成課堂上真正要翻的文章。也可以先在第 5 項加入本組術語，看模型會不會照用。</p>
+    <textarea id="src">1. 調整蝕刻製程後，晶圓良率提升了。
+2. 工程師在介電層沉積後量測膜厚，發現均勻度不足。
+3. 本季良率改善計畫的重點是降低微粒污染與缺陷密度。
+4. 請於下週三前提交製程變更申請，並附上可靠度測試報告。
+5. 若曝光機台發生異常，值班工程師應立即停機並通報設備部門。</textarea>
+    <h3 style="margin-top:12px">5. 術語表（選填）</h3>
+    <p class="sub">一行一個，格式「中文 = 譯文」。只會用在對應的語言；不確定就留空。網站上也是這樣把術語表放進提示詞。</p>
+    <div class="grid">
+      <div><span class="meta">英文</span><textarea id="g-en" style="min-height:70px" placeholder="介電層 = dielectric layer"></textarea></div>
+      <div><span class="meta">日文</span><textarea id="g-ja" style="min-height:70px" placeholder="工程師 = エンジニア"></textarea></div>
+      <div><span class="meta">德文</span><textarea id="g-de" style="min-height:70px" placeholder="晶圓 = Wafer"></textarea></div>
+    </div>
+    <div class="btns">
+      <button id="run">開始翻譯</button>
+      <button id="reveal" class="ghost" hidden>揭曉模型名稱</button>
+      <button id="csv" class="ghost" disabled>匯出結果（CSV，Excel 可開）</button>
+      <span id="prog" class="sub"></span>
+    </div>
+  </div>
+
+  <div id="results"></div>
+  <div id="summary" class="card summary" hidden></div>
+</main>
+<script>
+const BASE = "https://www.iai.nkust.edu.tw/aihub/v1";
+const MODELS = ["Furen-max", "Furen-large", "Furen-std"];
+const LANGS = {
+  en: { name: "英文", sys: "You are a professional Chinese-to-English translator for the semiconductor industry. Translate the user's Chinese text into natural, accurate English. Output only the translation, with no explanation.", fewOut: "The wafer was cleaned in the cleanroom." },
+  ja: { name: "日文", sys: "あなたは半導体業界の専門翻訳者です。ユーザーが入力した中国語の文章を、自然で正確な日本語に翻訳してください。翻訳文のみを出力し、説明は書かないでください。", fewOut: "ウェハーはクリーンルームで洗浄された。" },
+  de: { name: "德文", sys: "Du bist ein professioneller Fachübersetzer für die Halbleiterindustrie. Übersetze den chinesischen Text des Benutzers in korrektes, natürliches Deutsch. Gib nur die Übersetzung aus, ohne Erklärungen.", fewOut: "Der Wafer wurde im Reinraum gereinigt." }
+};
+const FEW_SRC = "晶圓在無塵室中完成清洗。";
+const CRIT = ["術語", "忠實", "通順", "一致"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+$("models").innerHTML = MODELS.map((m, i) => '<label class="ck"><input type="checkbox" value="' + m + '"' + (i < 2 ? " checked" : "") + ">" + m + "</label>").join("");
+
+let rows = [];   // { lang, model, alias, out, sec, tokens, err, scores:[], note }
+
+function glossFor(lang, src) {
+  return $("g-" + lang).value.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1] && src.includes(p[0]));
+}
+function messagesFor(lang, src) {
+  const L = LANGS[lang];
+  let sys = L.sys;
+  const hits = glossFor(lang, src);
+  if (hits.length) sys += "\n\nGlossary (use these exact terms 中文 = target):\n" + hits.map((p) => p[0] + " = " + p[1]).join("\n");
+  const instr = "請把下列中文翻譯成" + L.name + "，只輸出譯文：";
+  return [
+    { role: "system", content: sys },
+    { role: "user", content: instr + "\n\n" + FEW_SRC },
+    { role: "assistant", content: L.fewOut },
+    { role: "user", content: instr + "\n\n" + src }
+  ];
+}
+async function translate(key, model, lang, src) {
+  const t0 = performance.now();
+  let r;
+  try {
+    r = await fetch(BASE + "/chat/completions", { method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: messagesFor(lang, src), temperature: 0.2, max_tokens: 1024 }) });
+  } catch (e) { throw new Error("連不到學校 AI（網路或瀏覽器擋下）"); }
+  const t = await r.text();
+  if (r.status === 401 || r.status === 403) throw new Error("金鑰不正確或已失效");
+  if (!r.ok) throw new Error("HTTP " + r.status + "：" + t.slice(0, 200));
+  const j = JSON.parse(t);
+  const out = (((j.choices || [])[0] || {}).message || {}).content || "";
+  return { out: out.replace(/<think>[\s\S]*?<\/think>/g, "").trim(), sec: (performance.now() - t0) / 1000, tokens: (j.usage || {}).completion_tokens || "" };
+}
+
+function total(r) { return [0, 1, 2, 3].every((k) => r.scores[k]) ? [0, 1, 2, 3].reduce((a, k) => a + Number(r.scores[k]), 0) : ""; }
+function label(r) { return $("blind").checked && !revealed ? "模型 " + r.alias : r.model; }
+let revealed = false;
+
+function render() {
+  const langs = [...new Set(rows.map((r) => r.lang))];
+  $("results").innerHTML = langs.map((lang) => {
+    const rs = rows.filter((r) => r.lang === lang);
+    return '<div class="langhead"><h2>中翻' + LANGS[lang].name.slice(0, 1) + "（" + LANGS[lang].name + '）</h2><span class="tag">每項 1–5 分，滿分 20</span></div><div class="grid">' +
+      rs.map((r) => {
+        const i = rows.indexOf(r);
+        const out = r.err ? '<div class="out err">❌ ' + esc(r.err) + "</div>" : r.out == null ? '<div class="out wait">翻譯中…</div>' : '<div class="out">' + esc(r.out) + "</div>";
+        const sel = (k) => '<label>' + CRIT[k] + '<select data-i="' + i + '" data-k="' + k + '"><option value=""></option>' + [5, 4, 3, 2, 1].map((v) => "<option" + (String(r.scores[k]) === String(v) ? " selected" : "") + ">" + v + "</option>").join("") + "</select></label>";
+        return '<div class="res"><div style="display:flex;justify-content:space-between;gap:8px"><h3>' + esc(label(r)) + '</h3><span class="meta">' + (r.sec ? r.sec.toFixed(1) + " 秒" : "") + "</span></div>" + out +
+          '<div class="scores">' + [0, 1, 2, 3].map(sel).join("") + "</div>" +
+          '<div class="meta">合計：<span class="total">' + (total(r) === "" ? "—" : total(r) + " / 20") + "</span></div>" +
+          '<input type="text" data-note="' + i + '" placeholder="備註（例如：介電層譯錯）" value="' + esc(r.note || "") + '"></div>';
+      }).join("") + "</div>";
+  }).join("");
+  renderSummary();
+}
+function renderSummary() {
+  const scored = rows.filter((r) => total(r) !== "");
+  if (!scored.length) { $("summary").hidden = true; return; }
+  const models = [...new Set(rows.map((r) => r.model))];
+  const langs = [...new Set(rows.map((r) => r.lang))];
+  const cell = (m, l) => { const r = rows.find((x) => x.model === m && x.lang === l); return r && total(r) !== "" ? total(r) : "—"; };
+  const name = (m) => { const r = rows.find((x) => x.model === m); return label(r); };
+  $("summary").hidden = false;
+  $("summary").innerHTML = "<h2>總表</h2><table><tr><th>模型</th>" + langs.map((l) => "<th>" + LANGS[l].name + "</th>").join("") + "<th>平均秒數</th></tr>" +
+    models.map((m) => { const rs = rows.filter((r) => r.model === m && r.sec); const avg = rs.length ? (rs.reduce((a, r) => a + r.sec, 0) / rs.length).toFixed(1) : "—";
+      return "<tr><td>" + esc(name(m)) + "</td>" + langs.map((l) => "<td>" + cell(m, l) + "</td>").join("") + "<td>" + avg + "</td></tr>"; }).join("") + "</table>";
+}
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.k !== undefined && t.dataset.i !== undefined) { rows[t.dataset.i].scores[t.dataset.k] = t.value; render(); }
+});
+document.addEventListener("input", (e) => { const t = e.target; if (t.dataset && t.dataset.note !== undefined) rows[t.dataset.note].note = t.value; });
+
+$("run").onclick = async () => {
+  const key = $("key").value.trim();
+  const models = [...document.querySelectorAll("#models input:checked")].map((x) => x.value)
+    .concat($("extra").value.split(",").map((x) => x.trim()).filter(Boolean));
+  const langs = [...document.querySelectorAll('input[type=checkbox][value="en"],input[type=checkbox][value="ja"],input[type=checkbox][value="de"]')].filter((x) => x.checked).map((x) => x.value);
+  const src = $("src").value.trim();
+  if (!key) { alert("請先貼上金鑰"); return; }
+  if (!models.length || !langs.length || !src) { alert("請至少選一個模型、一個語言，並輸入原文"); return; }
+  // 盲測時打亂順序，用 A、B、C 代替名稱
+  const order = $("blind").checked ? models.slice().sort(() => Math.random() - 0.5) : models;
+  revealed = false;
+  rows = [];
+  langs.forEach((lang) => order.forEach((model, i) => rows.push({ lang, model, alias: "ABCDEFGH"[i], out: null, sec: 0, tokens: "", err: "", scores: [], note: "" })));
+  $("reveal").hidden = !$("blind").checked;
+  $("run").disabled = true; $("csv").disabled = true;
+  render();
+  let n = 0;
+  for (const r of rows) {
+    $("prog").textContent = "翻譯中 " + (++n) + " / " + rows.length + "…";
+    try { Object.assign(r, await translate(key, r.model, r.lang, src)); }
+    catch (e) { r.err = String(e.message || e); r.out = ""; }
+    render();
+  }
+  $("prog").textContent = "完成。請逐一評分，評完可以匯出。";
+  $("run").disabled = false; $("csv").disabled = false;
+};
+$("reveal").onclick = () => { revealed = true; render(); };
+$("csv").onclick = () => {
+  const src = $("src").value.trim();
+  const head = ["語言", "模型", "盲測代號", "譯文", "秒數", "輸出 token", "術語", "忠實", "通順", "一致", "合計", "備註", "原文"];
+  const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const lines = [head.map(q).join(",")].concat(rows.map((r) => [LANGS[r.lang].name, r.model, r.alias, r.err ? "錯誤：" + r.err : r.out, r.sec ? r.sec.toFixed(1) : "", r.tokens,
+    r.scores[0] || "", r.scores[1] || "", r.scores[2] || "", r.scores[3] || "", total(r), r.note, src].map(q).join(",")));
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "translation-quality-" + new Date().toISOString().slice(0, 10) + ".csv";
+  a.click();
+};
+</script>
+</body>
+</html>
