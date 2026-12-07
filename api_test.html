@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>學校 API 連線測試</title>
+<style>
+  :root { --bg:#F3F4F1; --card:#fff; --ink:#1B2320; --mute:#5B6661; --line:#D9DDD8; --accent:#0E6B62; --ok:#E2F0EE; --bad:#F6DADA; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141917; --card:#1C2321; --ink:#E8ECEA; --mute:#A9B4AF; --line:#2E3734; --accent:#5FC1B5; --ok:#1E3A36; --bad:#4A2424; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 20px; margin-top:16px; }
+  input, select { width:100%; box-sizing:border-box; padding:10px; border:1px solid var(--line); border-radius:8px; font:inherit; background:var(--card); color:var(--ink); }
+  button { margin-top:12px; padding:10px 18px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  .sub { color:var(--mute); font-size:14px; }
+  .r { padding:8px 12px; border-radius:8px; margin-top:8px; white-space:pre-wrap; word-break:break-word; font-size:14px; }
+  .ok { background:var(--ok); } .bad { background:var(--bad); }
+  textarea { width:100%; box-sizing:border-box; height:150px; font:13px ui-monospace,monospace; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <h1>學校 API 連線測試</h1>
+  <p class="sub">測試網站能不能直接呼叫學校的 AI。金鑰只用在這一頁，不會存下來，也不會送到學校 API 以外的地方。</p>
+  <div class="card">
+    <label>學校 API 金鑰</label>
+    <input id="key" type="password" autocomplete="off" placeholder="貼上你的 API 金鑰">
+    <label style="display:block;margin-top:10px">測試的模型</label>
+    <select id="model"><option>Furen-max</option><option selected>Furen-large</option><option>Furen-std</option></select>
+    <button id="go">開始測試</button>
+  </div>
+  <div class="card"><h3 style="margin:0">結果</h3><div id="out" class="sub">還沒測試</div></div>
+  <div class="card">
+    <h3 style="margin:0">要貼給 Claude 的摘要</h3>
+    <textarea id="sum" readonly></textarea>
+  </div>
+</main>
+<script>
+const BASE = "https://www.iai.nkust.edu.tw/aihub/v1";
+const out = document.getElementById("out"), sum = document.getElementById("sum");
+const lines = [];
+function add(ok, text) {
+  const d = document.createElement("div");
+  d.className = "r " + (ok ? "ok" : "bad");
+  d.textContent = (ok ? "✅ " : "❌ ") + text;
+  out.appendChild(d);
+  lines.push((ok ? "OK " : "NG ") + text);
+  sum.value = "網頁網址：" + location.origin + "\n" + lines.join("\n");
+}
+async function step(name, fn) {
+  const t0 = performance.now();
+  try { const msg = await fn(); add(true, name + "（" + ((performance.now() - t0) / 1000).toFixed(1) + " 秒）：" + msg); return true; }
+  catch (e) {
+    const s = String(e && e.message || e);
+    add(false, name + "：" + (/Failed to fetch|NetworkError|Load failed/i.test(s) ? "被瀏覽器擋下（很可能是學校 API 不允許網頁直接呼叫）" : s));
+    return false;
+  }
+}
+document.getElementById("go").onclick = async () => {
+  const key = document.getElementById("key").value.trim(), model = document.getElementById("model").value;
+  out.textContent = ""; lines.length = 0;
+  if (!key) { add(false, "請先貼上金鑰"); return; }
+  const H = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
+  await step("1. 讀取模型清單", async () => {
+    const r = await fetch(BASE + "/models", { headers: { Authorization: "Bearer " + key } });
+    const t = await r.text();
+    if (!r.ok) throw new Error("HTTP " + r.status + " " + t.slice(0, 200));
+    let ids = [];
+    try { const j = JSON.parse(t); ids = (j.data || j.models || j || []).map((m) => m.id || m.name || m).filter(Boolean); } catch (e) {}
+    return ids.length ? "可用模型：" + ids.join("、") : t.slice(0, 300);
+  });
+  await step("2. 一般翻譯（" + model + "）", async () => {
+    const r = await fetch(BASE + "/chat/completions", { method: "POST", headers: H, body: JSON.stringify({
+      model, temperature: 0.2,
+      messages: [{ role: "system", content: "請把使用者的中文翻成英文，只輸出譯文。" }, { role: "user", content: "調整蝕刻製程後，晶圓良率提升了。" }] }) });
+    const t = await r.text();
+    if (!r.ok) throw new Error("HTTP " + r.status + " " + t.slice(0, 300));
+    const j = JSON.parse(t);
+    return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || t.slice(0, 300)).trim();
+  });
+  await step("3. 逐字顯示（串流）", async () => {
+    const r = await fetch(BASE + "/chat/completions", { method: "POST", headers: H, body: JSON.stringify({
+      model, stream: true, messages: [{ role: "user", content: "用英文說：你好" }] }) });
+    if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0, 300));
+    const ct = r.headers.get("content-type") || "";
+    const t = await r.text();
+    return /event-stream/.test(ct) || /^data:/m.test(t) ? "支援（" + ct + "）" : "不支援，會一次回傳整段（" + ct + "）";
+  });
+};
+</script>
+</body>
+</html>
