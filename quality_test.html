@@ -124,14 +124,22 @@ async function translate(key, model, lang, src) {
   let r;
   try {
     r = await fetch(BASE + "/chat/completions", { method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, messages: messagesFor(lang, src), temperature: 0.2, max_tokens: 1024 }) });
+      body: JSON.stringify({ model, messages: messagesFor(lang, src), temperature: 0.2, max_tokens: 4096 }) });
   } catch (e) { throw new Error("連不到學校 AI（網路或瀏覽器擋下）"); }
   const t = await r.text();
   if (r.status === 401 || r.status === 403) throw new Error("金鑰不正確或已失效");
   if (!r.ok) throw new Error("HTTP " + r.status + "：" + t.slice(0, 200));
   const j = JSON.parse(t);
-  const out = (((j.choices || [])[0] || {}).message || {}).content || "";
-  return { out: out.replace(/<think>[\s\S]*?<\/think>/g, "").trim(), sec: (performance.now() - t0) / 1000, tokens: (j.usage || {}).completion_tokens || "" };
+  const ch = (j.choices || [])[0] || {};
+  const msg = ch.message || {};
+  const raw = msg.content || "";
+  const out = raw.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
+  const tokens = (j.usage || {}).completion_tokens || "";
+  if (!out) {
+    const thought = /<think>/.test(raw) || msg.reasoning_content;
+    throw new Error("模型沒有輸出譯文" + (thought ? "（只輸出了思考內容，可能想太久被截斷）" : "") + "，結束原因：" + (ch.finish_reason || "未知") + "，輸出 " + tokens + " token");
+  }
+  return { out: out + (ch.finish_reason === "length" ? "\n\n⚠️ 譯文被截斷（超過長度上限），沒有翻完" : ""), sec: (performance.now() - t0) / 1000, tokens };
 }
 
 function total(r) { return [0, 1, 2, 3].every((k) => r.scores[k]) ? [0, 1, 2, 3].reduce((a, k) => a + Number(r.scores[k]), 0) : ""; }
