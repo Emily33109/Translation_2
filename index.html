@@ -199,7 +199,7 @@ body.pdf-open #app{margin-right:min(46vw,780px)}
 <noscript>這個頁面需要開啟 JavaScript。</noscript>
 <script type="module">
 /* =====================================================================
- *  翻譯實作儀表板（最終版）
+ *  翻譯案件派發系統（最終版）
  *  請只修改「設定區」。其他程式不需要動。
  * ===================================================================== */
 
@@ -1298,7 +1298,9 @@ async function loadBank() {
   try {
     const q = S.F.query(col("bank"), S.F.where("sessionId", "==", S.sid), S.F.where("released", "==", true));
     const snap = await S.F.getDocs(q);
-    S.bank = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.title).localeCompare(String(b.title)));
+    S.bank = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .filter((b) => !b.groups || !b.groups.length || b.groups.includes(S.me.groupId))   // 只看開放給本組的題目
+      .sort((a, b) => String(a.title).localeCompare(String(b.title)));
     rr();
   } catch (e) { console.error(e); toast("讀取題庫失敗：" + friendly(e), "bad"); }
 }
@@ -1472,7 +1474,7 @@ function render() {
 }
 
 /* ---------- 共用畫面 ---------- */
-function shell(...kids) { return h("div", { class: "narrow" }, h("h1", null, "翻譯實作儀表板"), ...kids); }
+function shell(...kids) { return h("div", { class: "narrow" }, h("h1", null, "翻譯案件派發系統"), ...kids); }
 
 function viewSetup() {
   return shell(h("div", { class: "card warn" },
@@ -2446,7 +2448,7 @@ function viewStudent() {
   return h("div", { class: "wrap" },
     h("header", { class: "stu-top" },
       h("div", { class: "l" },
-        h("h1", null, "翻譯實作儀表板"),
+        h("h1", null, "翻譯案件派發系統"),
         h("div", { class: "chips" }, chip("Group " + me.groupId, true), chip(S.sessionName || S.sid), chip("匿名編號 " + me.anonId, true))),
       h("div", { class: "btns" },
         S.reflOpen || S.reflection ? h("button", { class: S.reflection ? "plain" : "ghost", onclick: () => { S.showRefl = true; rr(); } }, S.reflection ? "我的反思（已繳交）" : "繳交課後反思") : null,
@@ -3005,7 +3007,7 @@ async function startTeacher() {
     tab: "roster", sessions: [], anon: {}, consents: {}, roster: [], bank: [], gloss: [], reflections: [],
     viewSid: (S.settings && S.settings.activeSessionId) || "", data: null, loadingData: false,
     f: { group: "", role: "", task: "" }, cmpA: "", cmpB: "", cmpTask: "",
-    exp: { set: "events", off: {} }, bf: { id: "", title: "", text: "", pdfUrl: "", pdfPages: "" },
+    exp: { set: "events", off: {} }, bf: { id: "", title: "", text: "", pdfUrl: "", pdfPages: "", groups: [] },
     nf: { name: "" }, rf: { email: "", name: "", group: "", lang: "", pm: false }, imp: "",
     seeds: [], groupRoles: [], sf: { lang: "en", src: "", tgt: "", trap: false }, simp: "", sl: "en"
   };
@@ -3167,8 +3169,9 @@ async function saveBank() {
   if (!T.viewSid) throw new Error("請先建立場次");
   if (!title || !text) throw new Error("題目名稱與原文都要填");
   const pdfUrl = (f.pdfUrl || "").trim(), pdfPages = (f.pdfPages || "").trim();
+  const groups = (f.groups || []).slice().sort();   // 空的＝所有組別都看得到
   if (f.id) {
-    await S.F.setDoc(dref("bank", f.id), { title, sourceText: text, pdfUrl, pdfPages, updatedAt: S.F.serverTimestamp() }, { merge: true });
+    await S.F.setDoc(dref("bank", f.id), { title, sourceText: text, pdfUrl, pdfPages, groups, updatedAt: S.F.serverTimestamp() }, { merge: true });
     // 已經派發的任務也一起更新 PDF 連結（原文不變）
     const snap = await S.F.getDocs(S.F.query(col("tasks"), S.F.where("bankId", "==", f.id)));
     const ts = snap.docs.filter((d) => (d.data().pdfUrl || "") !== pdfUrl || (d.data().pdfPages || "") !== pdfPages);
@@ -3178,8 +3181,8 @@ async function saveBank() {
       await b.commit();
     }
   }
-  else await S.F.addDoc(col("bank"), { sessionId: T.viewSid, title, sourceText: text, pdfUrl, pdfPages, released: false, createdAt: S.F.serverTimestamp(), clientTime: Date.now() });
-  T.bf = { id: "", title: "", text: "", pdfUrl: "", pdfPages: "" };
+  else await S.F.addDoc(col("bank"), { sessionId: T.viewSid, title, sourceText: text, pdfUrl, pdfPages, groups, released: false, createdAt: S.F.serverTimestamp(), clientTime: Date.now() });
+  T.bf = { id: "", title: "", text: "", pdfUrl: "", pdfPages: "", groups: [] };
   await loadTeacher();
 }
 
@@ -3449,7 +3452,7 @@ async function exportExcel() {
   if (!d) throw new Error("請先載入資料");
   await loadXlsx();
   const X = window.XLSX, wb = X.utils.book_new();
-  const guide = [["翻譯實作儀表板　研究資料"], ["場次", sessionName(T.viewSid)], ["匯出時間", twTime(Date.now())],
+  const guide = [["翻譯案件派發系統　研究資料"], ["場次", sessionName(T.viewSid)], ["匯出時間", twTime(Date.now())],
     ["說明", "只含匿名編號，沒有姓名與 Email。時間都是台灣時間。欄位標題是「中文（英文代號）」，英文代號可直接用在統計軟體。"], [],
     ["分頁", "欄位", "說明"]];
   const sheets = [];
@@ -3562,6 +3565,21 @@ function tRoster() {
       h("div", { class: "btns" }, h("button", { class: "ghost", disabled: !T.roster.length, onclick: exportMapping }, "下載對照表（含 Email，請妥善保管）"))));
 }
 
+/* 題目開放給哪幾組：都不勾＝所有組別 */
+function bankGroupPicker(f) {
+  const T = S.T;
+  const groups = [...new Set(T.roster.map((r) => r.groupId).filter(Boolean))].sort();
+  const langOfG = (g) => { const r = T.roster.find((x) => x.groupId === g); const k = r && (normLang(r.lang) || "en"); return k && LANGS[k] ? LANGS[k].short : ""; };
+  f.groups = f.groups || [];
+  const toggle = (g, on) => { f.groups = on ? [...new Set(f.groups.concat(g))] : f.groups.filter((x) => x !== g); rr(); };
+  return h("div", { class: "fld" },
+    h("label", null, "開放給哪幾組（都不勾＝所有組別）"),
+    !groups.length ? h("p", { class: "hint" }, "名單還沒有組別。先到「場次與名單」匯入名單，這裡就會出現組別可以勾選。")
+      : h("div", { style: "display:flex;flex-wrap:wrap;gap:6px 16px" }, groups.map((g) => h("label", { class: "chk" },
+          h("input", { type: "checkbox", checked: f.groups.includes(g), onchange: (e) => toggle(g, e.target.checked) }), g + (langOfG(g) ? "（" + langOfG(g) + "）" : "")))),
+    h("p", { class: "hint" }, f.groups.length ? "只有 " + f.groups.join("、") + " 的 PM 看得到這個題目。" : "所有組別的 PM 都看得到這個題目。"));
+}
+
 function tBank() {
   const T = S.T, f = T.bf;
   return h("div", { style: "display:flex;flex-direction:column;gap:20px" },
@@ -3579,19 +3597,22 @@ function tBank() {
           h("input", { type: "text", id: "bg", value: f.pdfPages || "", placeholder: "例如 7–8", oninput: (e) => { f.pdfPages = e.target.value; } }))),
       h("p", { class: "hint" }, "填了 PDF 連結，學生翻譯時可以按「對照原文 PDF」在旁邊看原文（含圖片）。雲端硬碟的檔案請設成「知道連結的學校成員可以檢視」。同一份 PDF 的每個題目都貼同一個連結，只改頁碼。"),
       f.pdfUrl ? h("div", { class: "btns" }, h("button", { class: "plain sm", onclick: () => pdfOpen(f.pdfUrl, f.pdfPages, f.title) }, "預覽 PDF")) : null,
+      bankGroupPicker(f),
       h("div", { class: "btns" },
         h("button", { disabled: S.busy || !T.viewSid, onclick: () => act(saveBank, "已儲存") }, f.id ? "更新題目" : "新增題目"),
-        f.id ? h("button", { class: "plain", onclick: () => { T.bf = { id: "", title: "", text: "", pdfUrl: "", pdfPages: "" }; rr(); } }, "取消編輯") : null)),
+        f.id ? h("button", { class: "plain", onclick: () => { T.bf = { id: "", title: "", text: "", pdfUrl: "", pdfPages: "", groups: [] }; rr(); } }, "取消編輯") : null)),
     h("div", { class: "card" },
       h("h2", null, "題庫"),
       T.bank.length === 0 ? h("p", { class: "sub" }, "這個場次還沒有題目。") : null,
       T.bank.map((b) => h("div", { class: "box" },
-        h("div", { class: "top" }, h("h3", null, b.title), h("span", { class: "badge " + (b.released ? "ok" : "") }, b.released ? "已釋出" : "未釋出")),
+        h("div", { class: "top" }, h("h3", null, b.title), h("span", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+          h("span", { class: "badge" }, (b.groups && b.groups.length) ? "開放給：" + b.groups.join("、") : "所有組別"),
+          h("span", { class: "badge " + (b.released ? "ok" : "") }, b.released ? "已釋出" : "未釋出"))),
         h("div", { class: "txt", style: "white-space:pre-wrap;max-height:140px;overflow:auto" }, b.sourceText),
         h("div", { class: "btns" },
           h("button", { class: b.released ? "plain sm" : "sm", onclick: () => act(async () => { await S.F.setDoc(dref("bank", b.id), { released: !b.released }, { merge: true }); await loadTeacher(); }) }, b.released ? "收回" : "釋出給 PM"),
           b.pdfUrl ? h("button", { class: "plain sm", onclick: () => pdfOpen(b.pdfUrl, b.pdfPages, b.title) }, "PDF" + (b.pdfPages ? "（第 " + b.pdfPages + " 頁）" : "")) : null,
-          h("button", { class: "ghost sm", onclick: () => { T.bf = { id: b.id, title: b.title, text: b.sourceText, pdfUrl: b.pdfUrl || "", pdfPages: b.pdfPages || "" }; rr(); window.scrollTo(0, 0); } }, "編輯"),
+          h("button", { class: "ghost sm", onclick: () => { T.bf = { id: b.id, title: b.title, text: b.sourceText, pdfUrl: b.pdfUrl || "", pdfPages: b.pdfPages || "", groups: (b.groups || []).slice() }; rr(); window.scrollTo(0, 0); } }, "編輯"),
           h("button", { class: "danger sm", onclick: () => { if (confirm("刪除題目「" + b.title + "」？已經派發的任務不受影響。")) act(async () => { await S.F.deleteDoc(dref("bank", b.id)); await loadTeacher(); }); } }, "刪除"))))));
 }
 
