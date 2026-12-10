@@ -1197,7 +1197,7 @@ function viewDemoLogin() {
       h("h3", null, "建議的示範順序"),
       h("ol", null,
         h("li", null, "PM（王小明）：從題庫選「晶圓製程簡介」，切段後派發。"),
-        h("li", null, "Translator（李小華或陳怡君）：按「AI 翻譯整份原文」參考後，寫譯文並送審。"),
+        h("li", null, "Translator（李小華或陳怡君）：寫譯文（有問題可以問右邊的半導體小助手），然後送審。"),
         h("li", null, "Reviewer（林志豪）：審校、留意見，退回修改或通過。"),
         h("li", null, "PM：最終檢查後完成。"),
         h("li", null, "老師：到「研究資料」看每一步的事件和 AI 對話紀錄，或到「匯出」下載。"))));
@@ -2680,7 +2680,6 @@ function aiPanel(t) {
         oninput: (e) => { S.aiPrompt = e.target.value; },
         onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } }),
       h("div", { class: "row2" },
-        h("button", { class: "ghost sm", disabled: AI.busy || !t.sourceText, title: t.sourceText ? "" : "這個題目沒有貼原文文字。可以把要翻的句子貼在左邊的問題框問 AI。", onclick: () => aiSend("translate") }, "翻譯整份原文"),
         h("span", { class: "hint grow" }, "已記錄 " + logs.length + " 筆"),
         AI.busy ? h("button", { class: "plain sm", onclick: () => { AI.stop = true; } }, "停止")
           : h("button", { class: "sm", onclick: send }, "送出"))));
@@ -3600,7 +3599,7 @@ function tBank() {
       h("label", { for: "bt" }, "題目名稱"),
       h("input", { type: "text", id: "bt", value: f.title, oninput: (e) => { f.title = e.target.value; } }),
       h("label", { for: "bx" }, "原文文字（選填）"),
-      h("p", { class: "hint" }, "貼了文字，學生可以在網站上直接看原文、PM 可以剪段派發、AI 可以「翻譯整份原文」。只放下面的檔案連結也可以，學生就對照檔案翻譯。"),
+      h("p", { class: "hint" }, "貼了文字，學生可以在網站上直接看原文，PM 也可以剪段派發。只放下面的檔案連結也可以，學生就對照檔案翻譯。"),
       h("textarea", { id: "bx", value: f.text, oninput: (e) => { f.text = e.target.value; } }),
       h("div", { class: "grid" },
         h("div", { class: "fld" }, h("label", { for: "bp" }, "原文檔案連結（選填）"),
