@@ -463,7 +463,7 @@ function planProblems(plan, ctx) {
     if (i < (ctx.from || 0)) return;
     const lab = "第 " + (i + 1) + " 步（" + STEP_KINDS[s.kind].label + "）";
     if (!s.anonId) { errs.push(lab + "還沒有選人"); return; }
-    if (s.kind === "final" || s.kind === "pmcheck") { if (s.anonId !== ctx.pm) errs.push(lab + "必須是 PM"); return; }
+    if (s.kind === "final" || s.kind === "pmcheck") { if (!(ctx.pms || [ctx.pm]).includes(s.anonId)) errs.push(lab + "必須是 PM"); return; }
     if (s.kind === "review") {
       if (!ctx.reviewers.includes(s.anonId)) errs.push(lab + "：" + nm(s.anonId) + " 沒有 Reviewer 角色");
       if (authors.has(s.anonId)) errs.push(lab + "：" + nm(s.anonId) + " 翻譯或修改過這一段，不能審自己的譯文");
@@ -666,7 +666,8 @@ const rosterId = (sid, email) => sid + "~" + email;
 /* ---------- 組員與角色 ---------- */
 const memberOf = (anon) => S.members.find((m) => m.anonId === anon) || null;
 const nameOf = (anon) => { const m = memberOf(anon); return m ? (m.name || String(m.email || "").split("@")[0]) : (anon || ""); };
-const pmAnon = () => { const m = S.members.find((x) => x.pm); return m ? m.anonId : ""; };
+const pmList = () => S.members.filter((x) => x.pm).map((x) => x.anonId);
+const pmAnon = () => { const ps = pmList(); return S.me && ps.includes(S.me.anonId) ? S.me.anonId : (ps[0] || ""); };
 /* 一組可以有兩種目標語言（例如第一組：英文 3 人、德文 2 人，共用 1 位 PM） */
 const memberLang = (anon) => { const m = memberOf(anon); return (m && normLang(m.lang)) || ""; };
 const groupLangs = () => { const ls = [...new Set(S.members.map((m) => normLang(m.lang) || "en"))]; return ls.length ? ls : [S.me.lang]; };
@@ -2095,7 +2096,7 @@ function aiMatchFor(text) {
   }).filter((x) => x.contained > 0).sort((a, b) => b.contained - a.contained).slice(0, 5);
 }
 
-const planCtx = (from) => Object.assign({ pm: pmAnon(), name: nameOf, from: from || 0 }, rolesIn());
+const planCtx = (from) => Object.assign({ pm: pmAnon(), pms: pmList(), name: nameOf, from: from || 0 }, rolesIn());
 const stripPlan = (plan) => plan.map((s) => ({ kind: s.kind, anonId: s.anonId }));
 const planSummary = (plan) => plan.map((s) => STEP_KINDS[s.kind].short + ":" + s.anonId).join(" → ");
 
@@ -2216,7 +2217,9 @@ function planEditor(pfx, plan, o) {
       : h("select", { id: pfx + "-k" + i, value: s.kind, onchange: (e) => { s.kind = e.target.value; s.anonId = s.kind === "pmcheck" ? pm : ""; rr(); } },
         ["translate", "review", "pmcheck"].map((k) => h("option", { value: k }, STEP_KINDS[k].label)));
     const who = locked ? h("span", null, nameOf(s.anonId) + (s.done ? "　✓ 已完成" : ""))
-      : (s.kind === "final" || s.kind === "pmcheck") ? h("span", null, nameOf(pm) + "（PM）")
+      : (s.kind === "final" || s.kind === "pmcheck") ? (pmList().length > 1
+        ? h("select", { id: pfx + "-p" + i, value: s.anonId || pm, onchange: (e) => { s.anonId = e.target.value; rr(); } }, pmList().map((a) => h("option", { value: a }, nameOf(a) + "（PM）")))
+        : h("span", null, nameOf(s.anonId || pm) + "（PM）"))
         : h("select", { id: pfx + "-p" + i, value: s.anonId || "", onchange: (e) => { s.anonId = e.target.value; rr(); } }, optsFor(s.kind, s.anonId));
     return h("div", { class: "prow" + (locked ? " locked" : "") },
       h("span", { class: "pno" }, String(i + 1)), kindCell, who,
